@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:myportofolio_mobile/main.dart';
+import 'package:myportofolio_mobile/models/education.dart';
 import 'package:myportofolio_mobile/screens/education_form.dart';
 import 'package:myportofolio_mobile/screens/login_screen.dart';
 import 'package:myportofolio_mobile/screens/menu.dart';
@@ -306,6 +307,49 @@ void main() {
       expect(find.text('Pratinjau logo institusi'), findsNothing);
     },
   );
+
+  testWidgets('filter jenjang dapat dipilih dan direset tanpa GET ulang', (
+    WidgetTester tester,
+  ) async {
+    var requestCount = 0;
+    final client = MockClient((request) async {
+      requestCount++;
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/v1/educations/');
+      return http.Response(
+        '[{"institution_name":"Kampus Satu","degree":"bachelor",'
+        '"field_of_study":"Informatika"},'
+        '{"institution_name":"Kampus Dua","degree":"master",'
+        '"field_of_study":"Statistika"}]',
+        200,
+      );
+    });
+    await tester.pumpWidget(MyApp(apiClient: ApiClient(client: client)));
+    await tester.tap(find.text('Lihat Pendidikan'));
+    await tester.pumpAndSettle();
+
+    Future<void> selectDegree(String label) async {
+      await tester.tap(find.byType(DropdownButton<EducationDegree>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Kampus Satu'), findsOneWidget);
+    expect(find.text('Kampus Dua'), findsOneWidget);
+
+    await selectDegree("Master's");
+    expect(find.text('Kampus Satu'), findsNothing);
+    expect(find.text('Kampus Dua'), findsOneWidget);
+
+    await selectDegree('Doctorate');
+    expect(find.text('Tidak ada data untuk jenjang ini.'), findsOneWidget);
+
+    await selectDegree('Semua jenjang');
+    expect(find.text('Kampus Satu'), findsOneWidget);
+    expect(find.text('Kampus Dua'), findsOneWidget);
+    expect(requestCount, 1);
+  });
 
   testWidgets('form menyimpan Education dan daftar menampilkan entri baru', (
     WidgetTester tester,
