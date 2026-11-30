@@ -1,10 +1,19 @@
 import 'dart:async';
 
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:myportofolio_mobile/models/education.dart';
+import 'package:myportofolio_mobile/screens/education_list_screen.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/services/auth_state.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
+import 'package:provider/provider.dart';
 
 class EducationFormPage extends StatefulWidget {
-  const EducationFormPage({super.key});
+  const EducationFormPage({super.key, this.openListOnSave = true});
+
+  final bool openListOnSave;
 
   @override
   State<EducationFormPage> createState() => _EducationFormPageState();
@@ -15,22 +24,13 @@ class _EducationFormPageState extends State<EducationFormPage> {
   final _endDateController = TextEditingController();
   Timer? _logoPreviewDebounce;
   String _institutionName = '';
-  String _degree = 'bachelor';
+  EducationDegree _degree = EducationDegree.bachelor;
   String _fieldOfStudy = '';
   String _logoUrl = '';
   String _previewLogoUrl = '';
   String _description = '';
   DateTime? _endedAt;
-
-  final List<({String value, String label})> _degrees = [
-    (value: 'junior-high-school', label: 'Middle School'),
-    (value: 'high-school', label: 'High School'),
-    (value: 'diploma', label: 'Diploma'),
-    (value: 'bachelor', label: "Bachelor's"),
-    (value: 'master', label: "Master's"),
-    (value: 'doctorate', label: 'Doctorate'),
-    (value: 'certification', label: 'Certification'),
-  ];
+  bool _isSubmitting = false;
 
   Future<void> _selectEndDate() async {
     final DateTime? selectedDate = await showDatePicker(
@@ -40,10 +40,10 @@ class _EducationFormPageState extends State<EducationFormPage> {
       lastDate: DateTime(2100),
     );
 
-    if (selectedDate != null) {
+    if (mounted && selectedDate != null) {
       setState(() {
         _endedAt = selectedDate;
-        _endDateController.text = _formattedEndDate;
+        _endDateController.text = _formatDate(selectedDate);
       });
     }
   }
@@ -73,10 +73,83 @@ class _EducationFormPageState extends State<EducationFormPage> {
     });
   }
 
-  void _showSummary() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _submit() async {
+    if (_isSubmitting || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    final auth = context.read<AuthState>();
+    final api = context.read<ApiClient>();
+    String? token;
+    setState(() => _isSubmitting = true);
+    try {
+      if (!await ensureLoggedIn(context) || !mounted) return;
+      final currentToken = auth.token;
+      if (currentToken == null) return;
+      token = currentToken;
 
-    showDialog<void>(
+      final logoUrl = _logoUrl.trim();
+      final saved = await api.createEducation(
+        Education(
+          institutionName: _institutionName.trim(),
+          degree: _degree,
+          fieldOfStudy: _fieldOfStudy.trim(),
+          logoUrl: logoUrl.isEmpty ? null : logoUrl,
+          description: _description.trim(),
+          endedAt: _endedAt?.toUtc(),
+        ),
+        token: currentToken,
+      );
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      await _showSummary(saved);
+      if (!mounted) return;
+      if (widget.openListOnSave) {
+        Navigator.of(context).pushReplacement<void, bool>(
+          MaterialPageRoute(builder: (context) => const EducationListScreen()),
+        );
+      } else {
+        Navigator.of(context).pop(true);
+      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 && token != null) {
+        auth.clearSession(token);
+        if (!mounted) return;
+        _showError('Sesi berakhir. Login kembali, lalu tekan Simpan.');
+        final loggedIn = await ensureLoggedIn(context);
+        if (loggedIn && mounted) {
+          ScaffoldMessenger.of(context).removeCurrentSnackBar();
+        }
+      } else if (mounted) {
+        _showError(
+          error.statusCode == 403
+              ? 'Akun ini tidak memiliki izin untuk menambah pendidikan.'
+              : 'Gagal menyimpan pendidikan (HTTP ${error.statusCode}).',
+        );
+      }
+    } on http.ClientException {
+      if (mounted) {
+        _showError('Koneksi ke server terputus. Periksa daftar pendidikan.');
+      }
+    } on FormatException {
+      if (mounted) {
+        _showError(
+          'Respons server tidak dapat dibaca. Periksa daftar pendidikan.',
+        );
+      }
+    } finally {
+      if (mounted && _isSubmitting) setState(() => _isSubmitting = false);
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _showSummary(Education saved) {
+    final degree = saved.degreeDisplay ?? saved.degree.label;
+    final endDate = _formatDate(saved.endedAt?.toLocal());
+    return showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
@@ -85,32 +158,18 @@ class _EducationFormPageState extends State<EducationFormPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Institution: ${_institutionName.trim()}'),
-                Text('Degree: $_degreeLabel'),
-                Text('Field of Study: ${_fieldOfStudy.trim()}'),
-                Text('Logo URL: ${_logoUrl.trim()}'),
-                Text('Description: ${_description.trim()}'),
-                Text('End Date: $_formattedEndDate'),
+                Text('Institution: ${saved.institutionName}'),
+                Text('Degree: $degree'),
+                Text('Field of Study: ${saved.fieldOfStudy}'),
+                Text('Logo URL: ${saved.logoUrl ?? '-'}'),
+                Text('Description: ${saved.description}'),
+                Text('End Date: $endDate'),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _formKey.currentState!.reset();
-                _logoPreviewDebounce?.cancel();
-                setState(() {
-                  _institutionName = '';
-                  _degree = 'bachelor';
-                  _fieldOfStudy = '';
-                  _logoUrl = '';
-                  _previewLogoUrl = '';
-                  _description = '';
-                  _endedAt = null;
-                  _endDateController.clear();
-                });
-              },
+              onPressed: () => Navigator.pop(dialogContext),
               child: const Text('OK'),
             ),
           ],
@@ -119,14 +178,8 @@ class _EducationFormPageState extends State<EducationFormPage> {
     );
   }
 
-  String get _degreeLabel =>
-      _degrees.firstWhere((degree) => degree.value == _degree).label;
-
-  String get _formattedEndDate => _endedAt == null
-      ? '-'
-      : '${_endedAt!.year.toString().padLeft(4, '0')}-'
-            '${_endedAt!.month.toString().padLeft(2, '0')}-'
-            '${_endedAt!.day.toString().padLeft(2, '0')}';
+  String _formatDate(DateTime? date) =>
+      date?.toIso8601String().split('T').first ?? '-';
 
   @override
   void dispose() {
@@ -143,7 +196,7 @@ class _EducationFormPageState extends State<EducationFormPage> {
         backgroundColor: Colors.indigo,
         foregroundColor: Colors.white,
       ),
-      drawer: const LeftDrawer(),
+      drawer: _isSubmitting ? null : const LeftDrawer(),
       body: Form(
         key: _formKey,
         child: SingleChildScrollView(
@@ -180,7 +233,7 @@ class _EducationFormPageState extends State<EducationFormPage> {
               ),
               Padding(
                 padding: const EdgeInsets.all(8.0),
-                child: DropdownButtonFormField<String>(
+                child: DropdownButtonFormField<EducationDegree>(
                   decoration: InputDecoration(
                     labelText: 'Jenjang Pendidikan',
                     border: OutlineInputBorder(
@@ -188,15 +241,15 @@ class _EducationFormPageState extends State<EducationFormPage> {
                     ),
                   ),
                   initialValue: _degree,
-                  items: _degrees
+                  items: EducationDegree.values
                       .map(
-                        (degree) => DropdownMenuItem<String>(
-                          value: degree.value,
+                        (degree) => DropdownMenuItem(
+                          value: degree,
                           child: Text(degree.label),
                         ),
                       )
                       .toList(),
-                  onChanged: (String? value) {
+                  onChanged: (EducationDegree? value) {
                     if (value == null) return;
                     setState(() {
                       _degree = value;
@@ -343,11 +396,16 @@ class _EducationFormPageState extends State<EducationFormPage> {
                     style: ButtonStyle(
                       backgroundColor: WidgetStateProperty.all(Colors.indigo),
                     ),
-                    onPressed: _showSummary,
-                    child: const Text(
-                      'Simpan',
-                      style: TextStyle(color: Colors.white),
-                    ),
+                    onPressed: _isSubmitting ? null : _submit,
+                    child: _isSubmitting
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text(
+                            'Simpan',
+                            style: TextStyle(color: Colors.white),
+                          ),
                   ),
                 ),
               ),
