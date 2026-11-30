@@ -16,6 +16,7 @@ class EducationListScreen extends StatefulWidget {
 
 class _EducationListScreenState extends State<EducationListScreen> {
   late Future<List<Education>> _educations;
+  EducationDegree? _selectedDegree;
 
   @override
   void initState() {
@@ -87,21 +88,64 @@ class _EducationListScreenState extends State<EducationListScreen> {
           }
 
           final educations = snapshot.data ?? const <Education>[];
+          final matchingEducations = _selectedDegree == null
+              ? educations
+              : educations
+                    .where((education) => education.degree == _selectedDegree)
+                    .toList();
           return RefreshIndicator(
             onRefresh: _reload,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                if (educations.isEmpty)
-                  const SliverFillRemaining(
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Filter jenjang',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<EducationDegree>(
+                          value: _selectedDegree,
+                          isExpanded: true,
+                          hint: const Text('Semua jenjang'),
+                          items: [
+                            const DropdownMenuItem<EducationDegree>(
+                              child: Text('Semua jenjang'),
+                            ),
+                            for (final degree in EducationDegree.values)
+                              DropdownMenuItem(
+                                value: degree,
+                                child: Text(degree.label),
+                              ),
+                          ],
+                          onChanged: (degree) {
+                            setState(() => _selectedDegree = degree);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (matchingEducations.isEmpty)
+                  SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(child: Text('Belum ada data pendidikan.')),
+                    child: Center(
+                      child: Text(
+                        educations.isEmpty
+                            ? 'Belum ada data pendidikan.'
+                            : 'Tidak ada data untuk jenjang ini.',
+                      ),
+                    ),
                   )
                 else
                   SliverList.builder(
-                    itemCount: educations.length,
+                    itemCount: matchingEducations.length,
                     itemBuilder: (context, index) {
-                      final education = educations[index];
+                      final education = matchingEducations[index];
                       final degree =
                           education.degreeDisplay ?? education.degree.label;
                       return Card(
