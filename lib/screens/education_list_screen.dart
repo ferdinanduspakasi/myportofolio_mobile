@@ -1,7 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:myportofolio_mobile/models/education.dart';
 import 'package:myportofolio_mobile/screens/education_detail_screen.dart';
+import 'package:myportofolio_mobile/screens/education_form.dart';
 import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
 import 'package:provider/provider.dart';
 
@@ -23,7 +25,9 @@ class _EducationListScreenState extends State<EducationListScreen> {
 
   Future<void> _reload() async {
     final request = context.read<ApiClient>().getEducations();
-    setState(() => _educations = request);
+    setState(() {
+      _educations = request;
+    });
     try {
       await request;
     } catch (_) {
@@ -31,11 +35,26 @@ class _EducationListScreenState extends State<EducationListScreen> {
     }
   }
 
+  Future<void> _addEducation() async {
+    if (!await ensureLoggedIn(context) || !mounted) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => const EducationFormPage(openListOnSave: false),
+      ),
+    );
+    if (mounted && saved == true) await _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Education')),
       drawer: const LeftDrawer(),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _addEducation,
+        tooltip: 'Tambah Pendidikan',
+        child: const Icon(Icons.add),
+      ),
       body: FutureBuilder<List<Education>>(
         future: _educations,
         builder: (context, snapshot) {

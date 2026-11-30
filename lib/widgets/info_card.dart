@@ -58,14 +58,8 @@ class ItemCard extends StatelessWidget {
             ).showSnackBar(const SnackBar(content: Text('Logout berhasil.')));
             return;
           }
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text('Kamu telah menekan tombol ${item.name}!'),
-              ),
-            );
-          if (item.name == "Tambah Pendidikan") {
+          if (item.name == 'Tambah Pendidikan') {
+            if (!await ensureLoggedIn(context) || !context.mounted) return;
             Navigator.push(
               context,
               MaterialPageRoute(
