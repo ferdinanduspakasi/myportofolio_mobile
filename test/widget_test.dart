@@ -20,6 +20,20 @@ Widget educationForm() {
   );
 }
 
+Future<void> submitLogin(WidgetTester tester) async {
+  expect(find.byType(LoginScreen), findsOneWidget);
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Username'),
+    'admin',
+  );
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Password'),
+    'password',
+  );
+  await tester.tap(find.widgetWithText(ElevatedButton, 'Login'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('menampilkan 3 InfoCard dengan identitas pemilik', (
     WidgetTester tester,
@@ -41,6 +55,7 @@ void main() {
 
     expect(find.text('Lihat Pengalaman'), findsOneWidget);
     expect(find.text('Tambah Pengalaman'), findsOneWidget);
+    expect(find.text('Lihat Pendidikan'), findsOneWidget);
     expect(find.text('Tambah Pendidikan'), findsOneWidget);
     expect(find.text('Logout'), findsOneWidget);
 
@@ -124,17 +139,7 @@ void main() {
 
     await tester.tap(find.text('Tambah Pengalaman'));
     await tester.pumpAndSettle();
-    expect(find.byType(LoginScreen), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Username'),
-      'admin',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Password'),
-      'password',
-    );
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Login'));
-    await tester.pumpAndSettle();
+    await submitLogin(tester);
     expect(find.text('Add Experience Form'), findsOneWidget);
 
     await tester.enterText(
@@ -172,10 +177,15 @@ void main() {
   testWidgets(
     'kartu Tambah Pendidikan membuka formulir dan tombol kembali pulang',
     (WidgetTester tester) async {
-      await tester.pumpWidget(MyApp(apiClient: ApiClient()));
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/v1/auth/token/');
+        return http.Response('{"token":"test-token"}', 200);
+      });
+      await tester.pumpWidget(MyApp(apiClient: ApiClient(client: client)));
 
       await tester.tap(find.text('Tambah Pendidikan'));
       await tester.pumpAndSettle();
+      await submitLogin(tester);
       expect(find.byType(EducationFormPage), findsOneWidget);
 
       await tester.binding.handlePopRoute();
@@ -192,13 +202,18 @@ void main() {
   testWidgets(
     'drawer membuka form Education dan Home kembali ke halaman utama',
     (WidgetTester tester) async {
-      await tester.pumpWidget(MyApp(apiClient: ApiClient()));
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/v1/auth/token/');
+        return http.Response('{"token":"test-token"}', 200);
+      });
+      await tester.pumpWidget(MyApp(apiClient: ApiClient(client: client)));
 
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
       expect(find.text('Add Experience'), findsOneWidget);
       await tester.tap(find.text('Add Education'));
       await tester.pumpAndSettle();
+      await submitLogin(tester);
 
       expect(find.byType(EducationFormPage), findsOneWidget);
 
@@ -292,10 +307,43 @@ void main() {
     },
   );
 
-  testWidgets('form menampilkan ringkasan input valid di dialog', (
+  testWidgets('form menyimpan Education dan daftar menampilkan entri baru', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(educationForm());
+    final entries = <Map<String, dynamic>>[];
+    var loginCount = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/v1/auth/token/') {
+        loginCount++;
+        return http.Response('{"token":"test-token-$loginCount"}', 200);
+      }
+      expect(request.url.path, '/api/v1/educations/');
+      if (request.method == 'GET') {
+        expect(request.headers['authorization'], isNull);
+        return http.Response(jsonEncode(entries), 200);
+      }
+      expect(request.method, 'POST');
+      expect(request.headers['authorization'], 'Token test-token-$loginCount');
+      if (loginCount == 1) {
+        return http.Response('{"detail":"Invalid token."}', 401);
+      }
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      final entry = {
+        ...payload,
+        'id': 'education-id',
+        'started_at': '2025-01-01T00:00:00Z',
+        'is_ongoing': true,
+      };
+      entries.add(entry);
+      return http.Response(jsonEncode(entry), 201);
+    });
+    await tester.pumpWidget(MyApp(apiClient: ApiClient(client: client)));
+    await tester.tap(find.text('Lihat Pendidikan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Belum ada data pendidikan.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Tambah Pendidikan'));
+    await tester.pumpAndSettle();
+    await submitLogin(tester);
 
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Nama Institusi'),
@@ -316,6 +364,11 @@ void main() {
     await tester.ensureVisible(find.text('Simpan'));
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
+    await submitLogin(tester);
+    expect(entries, isEmpty);
+    await tester.ensureVisible(find.text('Simpan'));
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
 
     expect(find.text('Education successfully added!'), findsOneWidget);
     expect(find.text('Institution: Universitas Indonesia'), findsOneWidget);
@@ -324,6 +377,12 @@ void main() {
     expect(find.text('Logo URL: https://example.com/logo.png'), findsOneWidget);
     expect(find.text('Description: Program sarjana'), findsOneWidget);
     expect(find.text('End Date: -'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Universitas Indonesia'));
+    await tester.pumpAndSettle();
+    expect(find.text('Detail Pendidikan'), findsOneWidget);
+    expect(find.text('Sedang berlangsung'), findsOneWidget);
   });
 
   testWidgets('form Education dapat digulir pada layar ponsel', (
